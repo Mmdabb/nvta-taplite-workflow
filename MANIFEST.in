@@ -3,6 +3,7 @@ include README.md
 include CHANGELOG.md
 include RELEASING.md
 include docs/s3-speed-volume.md
+include docs/postprocessing-summary-audit.md
 recursive-include src/nvta_taplite_workflow/dtalite4cube/resources *
 include src/nvta_taplite_workflow/dtalite4cube/qvdf_smoother/README.md
 recursive-include client *.bat *.py *.md *.txt

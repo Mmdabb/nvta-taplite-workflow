@@ -101,9 +101,6 @@ def _ensure_link_fields(link_df: pd.DataFrame, time_period: str) -> pd.DataFrame
             raise KeyError(f"Missing {FACILITY_TYPE_FIELD} and cannot derive it without {LINK_TYPE_FIELD}.")
         link_df[FACILITY_TYPE_FIELD] = (pd.to_numeric(link_df[LINK_TYPE_FIELD], errors="coerce") % 10).astype("Int64")
 
-    if LEGACY_LENGTH_MILE_FIELD not in link_df.columns and LENGTH_FIELD in link_df.columns:
-        link_df[LEGACY_LENGTH_MILE_FIELD] = link_df[LENGTH_FIELD]
-
     limit_field = period_limit_field(time_period)
     if limit_field not in link_df.columns and ALLOWED_USES_FIELD in link_df.columns:
         hov_allowed = link_df[ALLOWED_USES_FIELD].astype(str).str.contains("hov2|hov3", case=False, na=False)
@@ -241,63 +238,42 @@ def _filter_analysis_links(
     return df.loc[mask].copy()
 
 
-def _ensure_performance_columns(df: pd.DataFrame, length_unit: str, speed_unit: str) -> pd.DataFrame:
-    columns = set(df.columns)
-    length_source = _preferred_existing(columns, [LEGACY_LENGTH_MILE_FIELD, LENGTH_FIELD])
-    if length_source is None:
-        raise KeyError(f"Missing length field. Expected {LEGACY_LENGTH_MILE_FIELD} or {LENGTH_FIELD}.")
+def _mode_definitions(network_dir: str | Path, period: str) -> dict[str, dict[str, float]]:
+    """Read assignment occupancies/PCEs; use named NVTA defaults for legacy runs."""
+    from nvta_taplite_workflow.dtalite4cube.settings.dtalite_settings_config import MODE_TYPE_CONFIG
 
-    df[length_source] = pd.to_numeric(df[length_source], errors="coerce")
-    df["length"] = df[length_source] * 1.609 if length_unit == "meter" else df[length_source]
-
-    if FFTT_FIELD not in df.columns:
-        df[FREE_SPEED_FIELD] = pd.to_numeric(df[FREE_SPEED_FIELD], errors="coerce")
-        df[FFTT_FIELD] = df["length"] / np.where(df[FREE_SPEED_FIELD] > 0, df[FREE_SPEED_FIELD], np.nan)
-
-    if TRAVEL_TIME_FIELD not in df.columns:
-        df[SPEED_FIELD] = pd.to_numeric(df[SPEED_FIELD], errors="coerce")
-        df[TRAVEL_TIME_FIELD] = df["length"] / np.where(df[SPEED_FIELD] > 0, df[SPEED_FIELD], np.nan)
-
-    if SPEED_RATIO_FIELD not in df.columns:
-        df[SPEED_RATIO_FIELD] = df[SPEED_FIELD] / np.where(df[FREE_SPEED_FIELD] > 0, df[FREE_SPEED_FIELD], np.nan)
-
-    if SEVERE_CONGESTION_FIELD not in df.columns:
-        df[SEVERE_CONGESTION_FIELD] = 0
-
-    volume_source = _preferred_existing(set(df.columns), [VEHICLE_VOLUME_FIELD, PERSON_VOLUME_FIELD, "volume"])
-    if volume_source is None:
-        raise KeyError("Missing volume field. Expected volume or vehicle_volume.")
-    df[VEHICLE_VOLUME_FIELD] = pd.to_numeric(df[volume_source], errors="coerce").fillna(0)
-    df[PERSON_VOLUME_FIELD] = pd.to_numeric(df.get(PERSON_VOLUME_FIELD, df[VEHICLE_VOLUME_FIELD]), errors="coerce").fillna(0)
-
-    if TRUCK_VOLUME_FIELD not in df.columns:
-        df[TRUCK_VOLUME_FIELD] = 0
-
-    df["delay"] = np.where(
-        (df[TRAVEL_TIME_FIELD] - df[FFTT_FIELD] > 0) & (df[SPEED_RATIO_FIELD] < 1),
-        df[TRAVEL_TIME_FIELD] - df[FFTT_FIELD],
-        0,
-    )
-    df["person_delay"] = df[PERSON_VOLUME_FIELD] * df["delay"]
-    df["person_hour"] = df[PERSON_VOLUME_FIELD] * df[TRAVEL_TIME_FIELD]
-    df["person_mile"] = df[PERSON_VOLUME_FIELD] * df["length"]
-    df["length_weighted_P"] = df[SEVERE_CONGESTION_FIELD] * df["length"]
-    df["vehicle_mile"] = df[VEHICLE_VOLUME_FIELD] * df["length"]
-    df["vehicle_hour"] = df[VEHICLE_VOLUME_FIELD] * df[TRAVEL_TIME_FIELD]
-    df["trk_vehicle_mile"] = df[TRUCK_VOLUME_FIELD] * df["length"]
-    df["trk_vehicle_hour"] = df[TRUCK_VOLUME_FIELD] * df[TRAVEL_TIME_FIELD]
-    return df
+    try:
+        path = resolve_period_file(network_dir, period, "mode_type.csv")
+    except FileNotFoundError:
+        logger.warning("%s mode_type.csv missing; using packaged NVTA occupancy/PCE defaults.", period)
+        records = MODE_TYPE_CONFIG.get(period.lower(), MODE_TYPE_CONFIG["am"])
+    else:
+        records = pd.read_csv(path).to_dict(orient="records")
+    modes = {}
+    for record in records:
+        name = str(record["mode_type"]).strip().lower()
+        occ, pce = float(record["occ"]), float(record.get("pce", 1))
+        if not name or name in modes or not np.isfinite(occ) or occ <= 0 or not np.isfinite(pce) or pce <= 0:
+            raise ValueError(f"Invalid/duplicate mode occupancy or PCE for {name!r}.")
+        modes[name] = {"occ": occ, "pce": pce}
+    if not modes:
+        raise ValueError("mode_type.csv must define at least one mode.")
+    return modes
 
 
-def _add_trip_columns(df: pd.DataFrame) -> pd.DataFrame:
-    mode_type_to_occupancy = {"sov": 1, "hov2": 2, "hov3": 3.5, "com": 1, "trk": 1, "apv": 1.6}
-    df["trip_person_delay"] = 0.0
-    df["trip_person_hour"] = 0.0
-    df["trip_person_mile"] = 0.0
-    df["trip_vehicle_mile"] = 0.0
-    df["trip_vehicle_hour"] = 0.0
-    df["trip_trk_vehicle_mile"] = 0.0
-    df["trip_trk_vehicle_hour"] = 0.0
+def _ensure_performance_columns(df: pd.DataFrame, length_unit: str, speed_unit: str, modes=None) -> pd.DataFrame:
+    from .performance_measures import normalize_measures
+
+    if modes is None:
+        from nvta_taplite_workflow.dtalite4cube.settings.dtalite_settings_config import MODE_TYPE_CONFIG
+        modes = {row["mode_type"]: {"occ": row["occ"], "pce": row["pce"]} for row in MODE_TYPE_CONFIG["am"]}
+    return normalize_measures(df, modes=modes, length_unit=length_unit, speed_unit=speed_unit)
+
+def _add_trip_columns(df: pd.DataFrame, modes=None) -> pd.DataFrame:
+    from .performance_measures import exposure
+    mode_type_to_occupancy = {name: values["occ"] for name, values in modes.items()} if modes else {"sov": 1, "hov2": 2, "hov3": 3.5, "com": 1, "trk": 1, "apv": 1.6}
+    for column in ["trip_person_delay", "trip_person_hour", "trip_person_mile", "trip_vehicle_mile", "trip_vehicle_hour", "trip_trk_vehicle_mile", "trip_trk_vehicle_hour"]:
+        df[column] = np.nan
 
     if DISTRICT_ID_FIELD not in df.columns:
         return df
@@ -306,29 +282,36 @@ def _add_trip_columns(df: pd.DataFrame) -> pd.DataFrame:
         district_mask = df[DISTRICT_ID_FIELD] == district_id
         if not district_mask.any():
             continue
+        expected_columns = [f"person_vol_district_{district_id}_{mode}" for mode in mode_type_to_occupancy]
+        if not all(column in df for column in expected_columns):
+            continue
         total_trip_vol = np.zeros(district_mask.sum(), dtype=float)
         total_veh_volume = np.zeros(district_mask.sum(), dtype=float)
         for mode_type, occupancy in mode_type_to_occupancy.items():
             person_col = f"person_vol_district_{district_id}_{mode_type}"
             if person_col not in df.columns:
                 continue
-            values = df.loc[district_mask, person_col].fillna(0).to_numpy()
+            values = pd.to_numeric(df.loc[district_mask, person_col], errors="coerce").to_numpy()
             total_trip_vol += values
             total_veh_volume += values / occupancy
 
         df.loc[district_mask, f"person_vol_district_{district_id}"] = total_trip_vol
         df.loc[district_mask, f"veh_vol_district_{district_id}"] = total_veh_volume
-        df.loc[district_mask, "trip_person_delay"] = total_trip_vol * df.loc[district_mask, "delay"].fillna(0).to_numpy()
-        df.loc[district_mask, "trip_person_hour"] = total_trip_vol * df.loc[district_mask, TRAVEL_TIME_FIELD].fillna(0).to_numpy()
-        df.loc[district_mask, "trip_person_mile"] = total_trip_vol * df.loc[district_mask, "length"].fillna(0).to_numpy()
-        df.loc[district_mask, "trip_vehicle_mile"] = total_veh_volume * df.loc[district_mask, "length"].fillna(0).to_numpy()
-        df.loc[district_mask, "trip_vehicle_hour"] = total_veh_volume * df.loc[district_mask, TRAVEL_TIME_FIELD].fillna(0).to_numpy()
+        for prefix, volumes in [("trip_person", total_trip_vol), ("trip_vehicle", total_veh_volume)]:
+            count = pd.Series(volumes, index=df.index[district_mask])
+            for suffix, source in [("hour", TRAVEL_TIME_FIELD), ("mile", "length")]:
+                df.loc[district_mask, f"{prefix}_{suffix}"] = exposure(count, df.loc[district_mask, source])
+        count = pd.Series(total_trip_vol, index=df.index[district_mask])
+        df.loc[district_mask, "trip_person_delay"] = exposure(count, df.loc[district_mask, "delay"])
 
         truck_col = f"person_vol_district_{district_id}_trk"
         if truck_col in df.columns:
-            truck_values = df.loc[district_mask, truck_col].fillna(0).to_numpy()
-            df.loc[district_mask, "trip_trk_vehicle_mile"] = truck_values * df.loc[district_mask, "length"].fillna(0).to_numpy()
-            df.loc[district_mask, "trip_trk_vehicle_hour"] = truck_values * df.loc[district_mask, TRAVEL_TIME_FIELD].fillna(0).to_numpy()
+            truck_values = pd.to_numeric(df.loc[district_mask, truck_col], errors="coerce").to_numpy() / mode_type_to_occupancy.get("trk", 1)
+            count = pd.Series(truck_values, index=df.index[district_mask])
+            df.loc[district_mask, "trip_trk_vehicle_mile"] = exposure(count, df.loc[district_mask, "length"])
+            df.loc[district_mask, "trip_trk_vehicle_hour"] = exposure(count, df.loc[district_mask, TRAVEL_TIME_FIELD])
+        elif "trk" not in mode_type_to_occupancy:
+            df.loc[district_mask, ["trip_trk_vehicle_mile", "trip_trk_vehicle_hour"]] = 0.0
 
     return df
 
@@ -378,6 +361,9 @@ def link_performance_preprocess(
             FREE_SPEED_FIELD,
             LENGTH_FIELD,
             LEGACY_LENGTH_MILE_FIELD,
+            "vdf_length_mi",
+            "vdf_free_speed_mph",
+            "vdf_fftt",
             TAZ_FIELD,
             DISTRICT_ID_FIELD,
             FACILITY_TYPE_FIELD,
@@ -397,16 +383,20 @@ def link_performance_preprocess(
             logger.warning("%s link performance is empty after filtering or has very low volume.", period_key)
             continue
 
-        link_performance_df = _ensure_performance_columns(link_performance_df, length_unit, speed_unit)
-        link_performance_df = _add_trip_columns(link_performance_df)
+        modes = _mode_definitions(network_dir, period_key)
+        link_performance_df = _ensure_performance_columns(link_performance_df, length_unit, speed_unit, modes)
+        if period_key in period_ranges:
+            from .time_dependent_speeds import parse_period_range_minutes
+            start, end = parse_period_range_minutes(period_ranges[period_key])
+            duration = ((end - start) % 1440 or 1440) / 60
+            link_performance_df[SEVERE_CONGESTION_FIELD] = pd.to_numeric(link_performance_df[SEVERE_CONGESTION_FIELD], errors="coerce").clip(lower=0, upper=duration)
+            link_performance_df["length_weighted_P"] = link_performance_df[SEVERE_CONGESTION_FIELD] * link_performance_df["length"]
+        link_performance_df = _add_trip_columns(link_performance_df, modes)
         hov_flag_mask = link_performance_df["is_hov"] == 1
-        link_performance_df["hov_delay"] = link_performance_df["delay"].where(hov_flag_mask)
-        link_performance_df["hov_person_delay"] = link_performance_df["person_delay"].where(hov_flag_mask)
-        link_performance_df["hov_person_hour"] = link_performance_df["person_hour"].where(hov_flag_mask)
-        link_performance_df["hov_person_mile"] = link_performance_df["person_mile"].where(hov_flag_mask)
-        link_performance_df["trip_hov_person_delay"] = link_performance_df["trip_person_delay"].where(hov_flag_mask)
-        link_performance_df["trip_hov_person_hour"] = link_performance_df["trip_person_hour"].where(hov_flag_mask)
-        link_performance_df["trip_hov_person_mile"] = link_performance_df["trip_person_mile"].where(hov_flag_mask)
+        for name in ["delay", "vehicle_delay", "person_delay", "person_hour", "person_mile"]:
+            link_performance_df[f"hov_{name}"] = link_performance_df[name].where(hov_flag_mask, 0.0)
+        for name in ["person_delay", "person_hour", "person_mile"]:
+            link_performance_df[f"trip_hov_{name}"] = link_performance_df[f"trip_{name}"].where(hov_flag_mask, 0.0)
         processed_by_period[period_key] = link_performance_df
 
     if not processed_by_period:
