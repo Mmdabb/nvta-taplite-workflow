@@ -54,6 +54,7 @@ class PostprocessingOutputTests(unittest.TestCase):
                 "to_node_id": [11, 21, 31],
                 "speed_mph": [30.0, 40.0, 20.0],
                 "volume": [100.0, 200.0, 50.0],
+                "person_volume": [150.0, 300.0, 50.0],
             }
         ).to_csv(self.period_dir / "link_performance.csv", index=False)
 

@@ -198,6 +198,16 @@ statistics files under the DTALite output folder:
 Both postprocessed link-performance files include the source network's
 `STREETNAME` and full WKT `geometry` fields.
 
+Postprocessing summary measures use miles and hours. `person_hour` is PHT,
+`vehicle_hour` is VHT, and `person_delay` is person-hours of delay above
+free-flow time. Person counts use per-mode occupancies from the period's
+`mode_type.csv`; vehicle counts sum the mode vehicle flows rather than treating
+PCE volume as persons. Native `travel_time` remains minutes; the combined file
+also includes explicit `travel_time_hours`. Missing district-trip inputs yield
+blank `trip_*` statistics rather than zero. See the
+[summary calculation audit](docs/postprocessing-summary-audit.md) for definitions,
+fallbacks, HOV scope, and regression evidence.
+
 When incremental speeds are available, postprocessing also writes
 `link_speed_volume.csv` (the same jurisdiction scope) and
 `link_speed_volume_regional.csv` (the same regional scope). Each contains one

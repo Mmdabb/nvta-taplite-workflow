@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0rc10 - 2026-12-09
+
+- Correct PHT, VHT, person-hours of delay and related postprocessing measures
+  using mode-specific occupancies, physical vehicle counts, and consistent
+  mile/hour units. Preserve native minute fields and add travel_time_hours.
+- Correct per-link congestion capping and daily duration aggregation, expose
+  weighted vehicle delay and HOV person-hours, and leave unavailable district
+  trip measures blank instead of reporting false zeros.
+
 ## 0.1.0rc9 - 2026-11-13
 
 - Package the bounded Phase 1 QVDF parameters, regenerated hybrid speed
