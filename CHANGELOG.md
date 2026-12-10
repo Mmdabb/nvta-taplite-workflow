@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0rc11 - 2026-12-10
 
 - Append five-minute speed threshold congestion hours weighted by lane-miles
   and their denominators to the jurisdiction and regional statistics.
