@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from nvta_taplite_workflow.postprocessing.runner import preprocess_and_summarize_scenario
 
+# Summary values are rounded to two decimal places on export.
+SUMMARY_ROUNDING_TOLERANCE = 0.00500001
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -82,18 +85,24 @@ def main():
                 reference = matched[f"expected_{field}"]
                 np.testing.assert_allclose(matched[field], reference, rtol=1e-10, atol=1e-7)
                 total = float(reference.sum())
-                np.testing.assert_allclose(stat[field], total, rtol=1e-10, atol=1e-6)
+                np.testing.assert_allclose(stat[field], total, rtol=0, atol=SUMMARY_ROUNDING_TOLERANCE)
                 expected_totals[field] += total
                 check[field] = total
-            np.testing.assert_allclose(stat.mile_over_hour, stat.person_mile/stat.person_hour, atol=1e-6)
-            np.testing.assert_allclose(stat.vehicle_mile_over_hour, stat.vehicle_mile/stat.vehicle_hour, atol=1e-6)
-            np.testing.assert_allclose(stat.delay_over_hour, stat.person_delay/stat.person_hour, atol=1e-6)
+            for ratio, numerator, denominator in (
+                ("mile_over_hour", "person_mile", "person_hour"),
+                ("vehicle_mile_over_hour", "vehicle_mile", "vehicle_hour"),
+                ("delay_over_hour", "person_delay", "person_hour"),
+            ):
+                np.testing.assert_allclose(
+                    stat[ratio], check[numerator] / check[denominator],
+                    rtol=0, atol=SUMMARY_ROUNDING_TOLERANCE,
+                )
             check["native_PHT"] = float(expected.PHT.sum())
             check["native_VHT"] = float(expected.VHT.sum())
             result["period_checks"].append(check)
         overall = stats[(stats.time_period == "overall") & (stats.jur_name == "overall")].iloc[0]
         for field, total in expected_totals.items():
-            np.testing.assert_allclose(overall[field], total, rtol=1e-10, atol=1e-6)
+            np.testing.assert_allclose(overall[field], total, rtol=0, atol=SUMMARY_ROUNDING_TOLERANCE)
         assert stats.trip_person_hour.isna().all()
     result["source_hashes_unchanged"] = all(digest(args.source/name) == value for name, value in hashes.items())
     result["source_sha256"] = hashes

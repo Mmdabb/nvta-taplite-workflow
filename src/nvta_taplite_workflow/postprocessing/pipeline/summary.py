@@ -9,6 +9,7 @@ import pandas as pd
 
 from nvta_taplite_workflow.path_resolution import resolve_dtalite_workdir
 from .linkperformance_fieldconfig import district_id_name_mapping
+from .severe_congestion import SUMMARY_COLUMNS, five_minute_severe_hours, weighted_severe_congestion
 
 logger = logging.getLogger(__name__)
 ADDITIVE = [
@@ -37,7 +38,7 @@ def _sum(values):
     return values.sum(min_count=len(values))
 
 
-def _row(frame, *, time_period, jur_name, duration):
+def _row(frame, *, time_period, jur_name, duration, severe_hours):
     row = {"time_period": time_period, "jur_name": jur_name, "period_length": duration}
     row.update({column: _sum(frame[column]) if column in frame else np.nan for column in ADDITIVE})
     for name, (numerator, denominator) in RATIOS.items():
@@ -60,10 +61,11 @@ def _row(frame, *, time_period, jur_name, duration):
     usable = severity.notna() & lengths.notna()
     weight = lengths[usable].sum()
     row["severe_congestion_length_weighted"] = (severity[usable] * lengths[usable]).sum() / weight if weight > 0 else np.nan
+    row.update(weighted_severe_congestion(frame, severe_hours.loc[frame.index], daily=time_period == "overall"))
     return row
 
 
-def performance_summary(link_performance_combined, network_dir, time_duration_dict, length_unit="mile", speed_unit="mph", developer_mode=0, output_filename="statistics_data.csv"):
+def performance_summary(link_performance_combined, network_dir, time_duration_dict, length_unit="mile", speed_unit="mph", developer_mode=0, output_filename="statistics_data.csv", *, period_ranges=None):
     """Write totals in miles/hours, including person-hours of delay.
 
     ``delay`` remains unweighted hours/link summed over links for compatibility;
@@ -71,20 +73,21 @@ def performance_summary(link_performance_combined, network_dir, time_duration_di
     """
     if length_unit != "mile" or speed_unit != "mph":
         raise ValueError("Summary fields use canonical miles and hours; normalize inputs before summarizing.")
-    frame = link_performance_combined.copy()
+    frame = link_performance_combined.reset_index(drop=True)
     if "Severe_Congestion_P" not in frame:
         frame["Severe_Congestion_P"] = np.nan
     durations = frame.time_period.map(time_duration_dict)
     if durations.isna().any() or (durations <= 0).any():
         raise ValueError("Every summarized period requires a positive duration in hours.")
     frame["Severe_Congestion_P"] = pd.to_numeric(frame["Severe_Congestion_P"], errors="coerce").clip(lower=0, upper=durations)
+    severe_hours = five_minute_severe_hours(frame, period_ranges or {})
     rows = []
     if "district_id" in frame:
         for (period, district), group in frame.groupby(["time_period", "district_id"], dropna=False, sort=True):
-            rows.append(_row(group, time_period=period, jur_name=district_id_name_mapping.get(district, "Unknown"), duration=time_duration_dict[period]))
+            rows.append(_row(group, time_period=period, jur_name=district_id_name_mapping.get(district, "Unknown"), duration=time_duration_dict[period], severe_hours=severe_hours))
     for period, group in frame.groupby("time_period", sort=True):
-        rows.append(_row(group, time_period=period, jur_name="overall", duration=time_duration_dict[period]))
-    rows.append(_row(frame, time_period="overall", jur_name="overall", duration=sum(time_duration_dict[p] for p in frame.time_period.unique())))
+        rows.append(_row(group, time_period=period, jur_name="overall", duration=time_duration_dict[period], severe_hours=severe_hours))
+    rows.append(_row(frame, time_period="overall", jur_name="overall", duration=sum(time_duration_dict[p] for p in frame.time_period.unique()), severe_hours=severe_hours))
     result = pd.DataFrame(rows)
     # Preserve the established summary schema and append explicit missing metrics.
     columns = [
@@ -95,8 +98,8 @@ def performance_summary(link_performance_combined, network_dir, time_duration_di
         "trip_vehicle_mile_over_hour", "trip_trk_vehicle_mile", "trip_trk_vehicle_hour", "trip_trk_mile_over_hour", "trip_hov_person_delay", "trip_hov_person_hour",
         "trip_hov_person_mile", "trip_hov_mile_over_hour", "trip_hov_delay_over_hour", "vehicle_delay", "hov_vehicle_delay", "hov_person_hour", "period_length",
     ]
-    result = result.reindex(columns=columns)
+    result = result.reindex(columns=[*columns, *SUMMARY_COLUMNS])
     output = Path(resolve_dtalite_workdir(network_dir)) / output_filename
-    result.to_csv(output, index=False, float_format="%.6f")
+    result.to_csv(output, index=False, float_format="%.2f")
     logger.info("Performance statistics saved to %s (miles, hours; person_delay is person-hours).", output)
     return result

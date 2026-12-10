@@ -117,13 +117,20 @@ def time_period_duration(time_period_list, period_range_list):
 
 
 def get_performance_stats(network_path, time_period_list, time_period_duration_list):
+    from .time_dependent_speeds import period_range_mapping
+
     combined_link_performance = link_performance_preprocess(
         network_path,
         time_period_list,
         period_range_list=time_period_duration_list,
     )
     time_duration_dict = time_period_duration(time_period_list, time_period_duration_list)
-    performance_summary(combined_link_performance, network_path, time_duration_dict)
+    performance_summary(
+        combined_link_performance,
+        network_path,
+        time_duration_dict,
+        period_ranges=period_range_mapping(time_period_list, time_period_duration_list),
+    )
 
 
 def get_diff_stats(output_path, bd_link_perf_combined, nb_link_perf_combined, time_period_list):

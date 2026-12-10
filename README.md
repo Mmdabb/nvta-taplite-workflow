@@ -207,6 +207,18 @@ also includes explicit `travel_time_hours`. Missing district-trip inputs yield
 blank `trip_*` statistics rather than zero. See the
 [summary calculation audit](docs/postprocessing-summary-audit.md) for definitions,
 fallbacks, HOV scope, and regression evidence.
+Statistics CSVs display two decimal places. Totals and ratios use full
+precision before export, so sums of displayed values can differ slightly.
+
+Both statistics files also include `severe_multilane_hours_XXpct` and
+`severe_multilane_lane_miles_XXpct` for speed reductions from 0% to 70% in
+5-point steps. A five-minute speed strictly below free-flow speed times
+`(1 - XX/100)` counts toward severe hours. Only available in-period samples
+contribute. The period rows weight links by length times the period lane count.
+The overall row uses length times the link's average lane count across its
+available periods, including periods with zero severe hours. The denominator
+counts each directed link with positive severe hours once. A zero denominator
+leaves the weighted hours blank.
 
 When incremental speeds are available, postprocessing also writes
 `link_speed_volume.csv` (the same jurisdiction scope) and
