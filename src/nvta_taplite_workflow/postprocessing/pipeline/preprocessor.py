@@ -305,13 +305,14 @@ def _add_trip_columns(df: pd.DataFrame, modes=None) -> pd.DataFrame:
         df.loc[district_mask, "trip_person_delay"] = exposure(count, df.loc[district_mask, "delay"])
 
         truck_col = f"person_vol_district_{district_id}_trk"
-        if truck_col in df.columns:
-            truck_values = pd.to_numeric(df.loc[district_mask, truck_col], errors="coerce").to_numpy() / mode_type_to_occupancy.get("trk", 1)
+        if "trk" in mode_type_to_occupancy:
+            truck_values = pd.to_numeric(df.loc[district_mask, truck_col], errors="coerce").to_numpy() / mode_type_to_occupancy["trk"]
             count = pd.Series(truck_values, index=df.index[district_mask])
             df.loc[district_mask, "trip_trk_vehicle_mile"] = exposure(count, df.loc[district_mask, "length"])
             df.loc[district_mask, "trip_trk_vehicle_hour"] = exposure(count, df.loc[district_mask, TRAVEL_TIME_FIELD])
-        elif "trk" not in mode_type_to_occupancy:
-            df.loc[district_mask, ["trip_trk_vehicle_mile", "trip_trk_vehicle_hour"]] = 0.0
+        else:
+            known = district_mask & df[f"person_vol_district_{district_id}"].notna()
+            df.loc[known, ["trip_trk_vehicle_mile", "trip_trk_vehicle_hour"]] = 0.0
 
     return df
 
@@ -359,6 +360,7 @@ def link_performance_preprocess(
             TO_NODE_ID_FIELD,
             LINK_TYPE_FIELD,
             FREE_SPEED_FIELD,
+            "lanes",
             LENGTH_FIELD,
             LEGACY_LENGTH_MILE_FIELD,
             "vdf_length_mi",
@@ -396,7 +398,8 @@ def link_performance_preprocess(
         for name in ["delay", "vehicle_delay", "person_delay", "person_hour", "person_mile"]:
             link_performance_df[f"hov_{name}"] = link_performance_df[name].where(hov_flag_mask, 0.0)
         for name in ["person_delay", "person_hour", "person_mile"]:
-            link_performance_df[f"trip_hov_{name}"] = link_performance_df[f"trip_{name}"].where(hov_flag_mask, 0.0)
+            trip = link_performance_df[f"trip_{name}"]
+            link_performance_df[f"trip_hov_{name}"] = trip.where(hov_flag_mask, 0.0).where(trip.notna())
         processed_by_period[period_key] = link_performance_df
 
     if not processed_by_period:

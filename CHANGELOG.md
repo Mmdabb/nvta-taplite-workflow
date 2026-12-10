@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Append five-minute speed threshold congestion hours weighted by lane-miles
+  and their denominators to the jurisdiction and regional statistics.
+- Keep HOV district-trip measures blank when their trip inputs are unavailable.
+- Format statistics CSV values to two decimal places after aggregation.
+
 ## 0.1.0rc10 - 2026-12-09
 
 - Correct PHT, VHT, person-hours of delay and related postprocessing measures

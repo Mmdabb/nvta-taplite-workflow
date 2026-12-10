@@ -151,11 +151,11 @@ class SummaryIntegrationTests(unittest.TestCase):
         self.assertAlmostEqual(overall.vehicle_hour, 54)
         self.assertAlmostEqual(overall.person_mile, 1060)
         self.assertAlmostEqual(overall.vehicle_mile, 700)
-        self.assertAlmostEqual(overall.person_delay, 260*(4+10)/60 + 10*(5+11)/60, places=5)
-        self.assertAlmostEqual(overall.vehicle_delay, 170*(4+10)/60 + 10*(5+11)/60, places=5)
-        self.assertAlmostEqual(overall.mile_over_hour, 1060/81, places=5)
-        self.assertAlmostEqual(overall.vehicle_mile_over_hour, 700/54, places=5)
-        self.assertAlmostEqual(overall.delay_over_hour, overall.person_delay/81, places=5)
+        self.assertEqual(overall.person_delay, 63.33)
+        self.assertEqual(overall.vehicle_delay, 42.33)
+        self.assertEqual(overall.mile_over_hour, 13.09)
+        self.assertEqual(overall.vehicle_mile_over_hour, 12.96)
+        self.assertEqual(overall.delay_over_hour, 0.78)
         self.assertAlmostEqual(overall.trk_vehicle_hour, 3)
         self.assertAlmostEqual(overall.trk_vehicle_mile, 40)
         self.assertAlmostEqual(overall.hov_person_hour, 78)
@@ -172,7 +172,7 @@ class SummaryIntegrationTests(unittest.TestCase):
         self.assertEqual(am.severe_congestion_length_weighted, 2)
         self.assertEqual(daily.severe_congestion_max, 5)
         self.assertEqual(daily.severe_congestion_mean, 3)
-        self.assertAlmostEqual(daily.severe_congestion_length_weighted, 11/3, places=5)
+        self.assertEqual(daily.severe_congestion_length_weighted, 3.67)
 
     def test_district_and_period_subtotals_reconcile_without_modifying_input(self):
         self.run_summary()
@@ -194,6 +194,51 @@ class SummaryIntegrationTests(unittest.TestCase):
         am = stats[(stats.time_period == "am") & (stats.jur_name == "overall")].iloc[0]
         self.assertAlmostEqual(am.person_hour, 29)
         self.assertAlmostEqual(am.vehicle_hour, 18)
+
+    def test_five_minute_thresholds_use_period_lanes_and_unique_daily_lane_miles(self):
+        for period, lanes, samples in [
+            ("am", [2, 1], {"06:00": [20, 15], "06:05": [30, 20], "06:10": [60, 60], "09:00": [0, 0]}),
+            ("md", [4, 3], {"09:00": [55, 20], "09:05": [60, 60], "09:10": [60, 60]}),
+        ]:
+            link_file = self.root / period / "link.csv"
+            links = pd.read_csv(link_file).assign(lanes=lanes)
+            links.to_csv(link_file, index=False)
+            perf_file = self.root / period / "link_performance.csv"
+            perf = pd.read_csv(perf_file).assign(P=0)
+            for clock, speeds in samples.items():
+                perf[f"spd_mph_{clock}"] = speeds
+            perf.to_csv(perf_file, index=False)
+
+        stats = self.run_summary().set_index(["time_period", "jur_name"])
+        hours = "severe_multilane_hours_50pct"
+        lane_miles = "severe_multilane_lane_miles_50pct"
+        self.assertEqual(stats.loc[("am", "Fairfax"), hours], 0.08)
+        self.assertEqual(stats.loc[("am", "Fairfax"), lane_miles], 4)
+        self.assertAlmostEqual(stats.loc[("am", "overall"), hours], 0.1)
+        self.assertEqual(stats.loc[("am", "overall"), lane_miles], 5)
+        self.assertEqual(stats.loc[("md", "overall"), hours], 0.08)
+        self.assertEqual(stats.loc[("md", "overall"), lane_miles], 3)
+        self.assertAlmostEqual(stats.loc[("overall", "overall"), hours], 0.125, delta=0.00500001)
+        self.assertEqual(stats.loc[("overall", "overall"), lane_miles], 8)
+        self.assertTrue(pd.isna(stats.loc[("md", "Fairfax"), hours]))
+        self.assertEqual(stats.loc[("md", "Fairfax"), lane_miles], 0)
+        jurisdiction = pd.read_csv(self.root / "statistics_data.csv").set_index(["time_period", "jur_name"])
+        self.assertEqual(jurisdiction.loc[("overall", "overall"), hours], 0.08)
+        self.assertEqual(jurisdiction.loc[("overall", "overall"), lane_miles], 6)
+        self.assertEqual(len(stats.filter(regex="^severe_multilane_").columns), 30)
+
+    def test_missing_trip_inputs_remain_blank_on_non_hov_roads(self):
+        perf_file = self.root / "md" / "link_performance.csv"
+        perf = pd.read_csv(perf_file)
+        for mode in MODES:
+            perf[f"person_vol_district_10_{mode}"] = 20
+        perf.to_csv(perf_file, index=False)
+
+        stats = self.run_summary().set_index(["time_period", "jur_name"])
+        self.assertTrue(stats.loc[("am", "Others")].filter(regex="^trip_").isna().all())
+        self.assertEqual(stats.loc[("md", "Others"), "trip_hov_person_hour"], 0)
+        self.assertGreater(stats.loc[("md", "Others"), "trip_person_hour"], 0)
+        self.assertTrue(stats.filter(regex="^severe_multilane_").isna().all().all())
 
 
 if __name__ == "__main__":

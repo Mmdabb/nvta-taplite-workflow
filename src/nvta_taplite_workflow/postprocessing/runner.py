@@ -167,6 +167,7 @@ def preprocess_and_summarize_scenario(
         str(network_path),
         time_duration_dict,
         output_filename=JURISDICTION_STATISTICS_FILENAME,
+        period_ranges=resolved_ranges,
     )
 
     regional_link_performance = link_performance_preprocess(
@@ -182,6 +183,7 @@ def preprocess_and_summarize_scenario(
         str(network_path),
         time_duration_dict,
         output_filename=REGIONAL_STATISTICS_FILENAME,
+        period_ranges=resolved_ranges,
     )
 
     for combined, filename in [

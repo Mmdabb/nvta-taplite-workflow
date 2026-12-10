@@ -94,7 +94,8 @@ hours, d = max(T-F, 0). Additive values are summed over links/periods:
 Ratios are computed from summed numerators/denominators, never by averaging
 link or district ratios. Zero denominators return blank rather than an
 artificial floor. Unknown exposure inputs are not replaced with zero; known
-zero demand has zero exposure. Summary values are saved to six decimal places.
+zero demand has zero exposure. The rc10 audit used six decimal places in its
+summary CSVs. Current statistics exports use two decimal places.
 
 Daily congestion statistics now describe accumulated hours per link during the
 modeled day. They should not be interpreted as the longest continuous episode.
