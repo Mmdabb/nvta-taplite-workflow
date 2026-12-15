@@ -60,6 +60,19 @@ class WindowsBootstrapTests(unittest.TestCase):
         self.assertNotIn("tos accept", setup)
         self.assertNotIn("conda activate", setup)
 
+    def test_setup_uses_full_index_and_a_python_311_range(self) -> None:
+        setup = (CLIENT_ROOT / "setup_environment.bat").read_text(encoding="utf-8")
+        requirements = (CLIENT_ROOT / "setup" / "conda_requirements.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('set "NVTA_CONDA_REPODATA=repodata.json"', setup)
+        self.assertIn('--repodata-fn "%NVTA_CONDA_REPODATA%"', setup)
+        self.assertIn(r'--file "%~dp0setup\conda_requirements.txt"', setup)
+        self.assertEqual(
+            [line for line in requirements.splitlines() if line.startswith("python")],
+            ["python>=3.11,<3.12"],
+        )
+
     def test_launchers_only_forward_to_the_installed_package(self) -> None:
         assignment = (CLIENT_ROOT / "run_assignment.py").read_text(encoding="utf-8")
         postprocessing = (CLIENT_ROOT / "run_postprocessing.py").read_text(
