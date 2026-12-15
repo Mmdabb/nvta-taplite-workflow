@@ -9,7 +9,8 @@ if errorlevel 1 (
 
 if not defined NVTA_CONDA_ENV set "NVTA_CONDA_ENV=dtalite_pipeline"
 if not defined NVTA_CONDA_CHANNEL set "NVTA_CONDA_CHANNEL=https://conda.anaconda.org/conda-forge"
-if not defined NVTA_CONDA_REPODATA set "NVTA_CONDA_REPODATA=current_repodata.json"
+REM Use the full index so Python and its matching runtime build are both visible.
+if not defined NVTA_CONDA_REPODATA set "NVTA_CONDA_REPODATA=repodata.json"
 if not defined NVTA_PYPI_INDEX_URL set "NVTA_PYPI_INDEX_URL=https://pypi.org/simple"
 if not defined NVTA_MINIFORGE_MIN_CONDA_VERSION set "NVTA_MINIFORGE_MIN_CONDA_VERSION=24.11.0"
 if not defined NVTA_WORKFLOW_REQUIREMENT set "NVTA_WORKFLOW_REQUIREMENT=nvta-taplite-workflow"
@@ -34,6 +35,7 @@ echo NVTA TAPLite Package Environment Setup >> "%LOG_FILE%"
 echo Started at: %date% %time% >> "%LOG_FILE%"
 echo Client folder: "%CD%" >> "%LOG_FILE%"
 echo Conda environment: "%ENV_NAME%" >> "%LOG_FILE%"
+echo Conda package index: "%NVTA_CONDA_REPODATA%" >> "%LOG_FILE%"
 echo Package requirement: "%NVTA_WORKFLOW_REQUIREMENT%" >> "%LOG_FILE%"
 echo ========================================== >> "%LOG_FILE%"
 

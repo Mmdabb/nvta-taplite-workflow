@@ -1,9 +1,13 @@
 # Permanent NVTA client launchers
 
-These files contain no workflow implementation. Run `setup_environment.bat`
-once, then use either the Python or batch launchers with the documented command
-arguments. Future workflow and resource releases are installed by
-`update_environment.bat` or by rerunning setup.
+Run `setup_environment.bat` to create or rebuild the Miniforge environment.
+Setup uses the full conda-forge package index and lets Conda select a Python
+3.11 patch release and its matching runtime. Then use either the Python or
+batch launchers with the documented command arguments.
+
+Use `update_environment.bat` to install future workflow and resource releases
+into a working environment. Routine updates run through PyPI and do not solve
+or rebuild the Conda environment.
 
 When `<Scenario>\Outputs\DTALite` exists, network conversion, demand conversion,
 assignment, and postprocessing all use that folder automatically. If it does
