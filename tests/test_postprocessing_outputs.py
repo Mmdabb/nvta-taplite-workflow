@@ -95,6 +95,14 @@ class PostprocessingOutputTests(unittest.TestCase):
         ].iloc[0]
         self.assertGreater(regional_overall["person_mile"], jurisdiction_overall["person_mile"])
 
+        jurisdiction_classes = pd.read_csv(self.root / "spd_class_statistics.csv")
+        regional_classes = pd.read_csv(self.root / "spd_class_statistics_regional.csv")
+        self.assertEqual(jurisdiction_classes.columns[:2].tolist(), ["speed_class", "time_period"])
+        self.assertEqual(jurisdiction_classes["speed_class"].tolist(), ["30_35"])
+        self.assertEqual(regional_classes["speed_class"].tolist(), ["30_35", "40_45"])
+        self.assertEqual(regional_classes["time_period"].tolist(), ["am", "am"])
+        self.assertEqual(set(regional_classes.columns[2:]), set(regional_stats.columns) - {"time_period", "jur_name"})
+
     def test_link_id_is_used_when_node_pair_fields_are_unavailable(self) -> None:
         performance = pd.DataFrame({"link_id": [7], "volume": [10.0]})
         links = pd.DataFrame({"link_id": [7], "STREETNAME": ["Fallback Road"]})

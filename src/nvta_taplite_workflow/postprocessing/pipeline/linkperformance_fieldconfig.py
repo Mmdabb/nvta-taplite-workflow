@@ -31,6 +31,8 @@ JURISDICTION_LINK_PERFORMANCE_FILENAME = "link_performance_combined_processed.cs
 REGIONAL_LINK_PERFORMANCE_FILENAME = "link_performance_combined_processed_regional.csv"
 JURISDICTION_STATISTICS_FILENAME = "statistics_data.csv"
 REGIONAL_STATISTICS_FILENAME = "statistics_data_regional.csv"
+JURISDICTION_SPEED_CLASS_STATISTICS_FILENAME = "spd_class_statistics.csv"
+REGIONAL_SPEED_CLASS_STATISTICS_FILENAME = "spd_class_statistics_regional.csv"
 
 link_required_fields_mapping = {
     "link_id": LINK_ID_FIELD,

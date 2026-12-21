@@ -185,6 +185,25 @@ class SummaryIntegrationTests(unittest.TestCase):
             for field in ["person_delay", "person_hour", "person_mile", "vehicle_hour", "vehicle_mile", "vehicle_delay"]:
                 self.assertAlmostEqual(rows[rows.jur_name != "overall"][field].sum(), rows[rows.jur_name == "overall"][field].iloc[0])
 
+    def test_speed_class_summary_uses_canonical_measures_and_period_tags(self):
+        self.run_summary()
+        for filename, summary_filename in (
+            ("spd_class_statistics.csv", "statistics_data.csv"),
+            ("spd_class_statistics_regional.csv", "statistics_data_regional.csv"),
+        ):
+            classes = pd.read_csv(self.root / filename)
+            summary = pd.read_csv(self.root / summary_filename)
+            self.assertEqual(list(classes.columns[:2]), ["speed_class", "time_period"])
+            self.assertEqual(set(classes.time_period), {"am", "md"})
+            self.assertTrue(classes.filter(regex="^trip_").isna().all().all())
+            for period, rows in classes.groupby("time_period"):
+                overall = summary[(summary.time_period == period) & (summary.jur_name == "overall")].iloc[0]
+                for field in ("person_hour", "person_mile", "vehicle_hour", "vehicle_mile", "person_delay", "vehicle_delay"):
+                    self.assertAlmostEqual(rows[field].sum(), overall[field], delta=0.02)
+                for _, row in rows.iterrows():
+                    if row.person_hour > 0:
+                        self.assertAlmostEqual(row.mile_over_hour, row.person_mile / row.person_hour, delta=0.02)
+
     def test_mode_occupancies_are_loaded_from_actual_assignment_files(self):
         path = self.root / "am" / "mode_type.csv"
         modes = pd.read_csv(path)
@@ -226,6 +245,13 @@ class SummaryIntegrationTests(unittest.TestCase):
         self.assertEqual(jurisdiction.loc[("overall", "overall"), hours], 0.08)
         self.assertEqual(jurisdiction.loc[("overall", "overall"), lane_miles], 6)
         self.assertEqual(len(stats.filter(regex="^severe_multilane_").columns), 30)
+        regional_classes = pd.read_csv(self.root / "spd_class_statistics_regional.csv").set_index(["time_period", "speed_class"])
+        self.assertEqual(regional_classes.loc[("am", "20_25"), hours], 0.08)
+        self.assertEqual(regional_classes.loc[("am", "20_25"), lane_miles], 4)
+        self.assertEqual(regional_classes.loc[("am", "10_15"), hours], 0.17)
+        self.assertEqual(regional_classes.loc[("am", "10_15"), lane_miles], 1)
+        self.assertTrue(pd.isna(regional_classes.loc[("md", "10_15"), hours]))
+        self.assertEqual(regional_classes.loc[("md", "10_15"), lane_miles], 0)
 
     def test_missing_trip_inputs_remain_blank_on_non_hov_roads(self):
         perf_file = self.root / "md" / "link_performance.csv"
