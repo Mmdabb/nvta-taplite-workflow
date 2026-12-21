@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.0rc12 - 2026-12-21
+
+- Preserve the existing calibrated speed profiles for fingerprint-matched base
+  network and demand inputs. Adapt changed scenarios after the normal assignment
+  using the packaged base link-period speed and demand-to-capacity reference.
+- Adjust shared speed anchors using weighted changes in adjacent period speeds,
+  and infer congestion timing when the relative activation criteria are met.
+- Save scenario-local anchor and timing audits, update adaptive QVDF reporting
+  diagnostics, and retain assigned volumes, speeds and travel-time totals.
+
 ## 0.1.0rc11 - 2026-12-10
 
 - Append five-minute speed threshold congestion hours weighted by lane-miles

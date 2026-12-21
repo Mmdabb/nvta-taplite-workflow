@@ -21,6 +21,7 @@ from .internal_config import WRITE_ASSIGNMENT_SUMMARY
 from .readiness_check import ReadinessResult
 from .readiness_check import run_gmns_readiness_check as run_period_readiness_check
 from .qvdf_smoother import SmootherConfig, smooth_scenario
+from .qvdf_smoother.adaptive import scenario_identity, source_demand_hashes, source_network_hashes
 from .reproducible_run import (
     DEFAULT_KERNEL_SOURCE,
     VALID_KERNEL_SOURCES,
@@ -250,6 +251,9 @@ def _write_pipeline_manifest(
         },
         "periods": periods,
     }
+    adaptive_identity = getattr(config, "_adaptive_speed_identity", None)
+    if adaptive_identity is not None:
+        manifest["adaptive_speed_profiles"] = adaptive_identity
     output_root.mkdir(parents=True, exist_ok=True)
     manifest_path = output_root / "RUN_MANIFEST.json"
     manifest_path.write_text(
@@ -903,6 +907,10 @@ def run_reproducible_dtalite(
         work_dir,
     )
     preflight_info = preflight(source_network_path)
+    if time_period is not None:
+        preflight_by_period = getattr(config, "_assignment_preflight", {})
+        preflight_by_period[time_period] = preflight_info
+        config._assignment_preflight = preflight_by_period
     run_folder = source_network_path if config.inplace else work_dir
 
     if config.dry_run:
@@ -1106,6 +1114,13 @@ def run_assignment_pipeline(config: AssignmentConfig) -> bool:
     configure_time_period_hours(config.active_time_periods, config.period_times)
     scenario_input_dir = resolve_scenario_input_dir(config)
     scenario_output_dir = resolve_scenario_output_dir(config)
+    source_identity = None
+    if config.dtalite_assignment and config.qvdf_smoothing and not config.dry_run:
+        source_identity = {
+            "network": source_network_hashes(config.network_path),
+            "demand": source_demand_hashes(config.demand_dir or config.network_path, config.active_time_periods),
+        }
+        config._assignment_preflight = {}
     # logger.info("Running assignment pipeline for: %s", config.network_path)
     logger.info(
         "Running assignment pipeline for scenario=%s path=%s",
@@ -1256,6 +1271,53 @@ def run_assignment_pipeline(config: AssignmentConfig) -> bool:
     if config.dry_run:
         logger.info("QVDF smoothing skipped because this is a dry run.")
     elif config.qvdf_smoothing:
+        preflight_by_period = getattr(config, "_assignment_preflight", {})
+        adaptive_identity = None
+        crosswalk = None
+        if preflight_by_period:
+            adaptive_identity = scenario_identity(
+                config.network_path,
+                config.demand_dir or config.network_path,
+                config.active_time_periods,
+                preflight_by_period,
+                network_converted=config.network_conversion,
+                previous_manifest=scenario_output_dir / "RUN_MANIFEST.json",
+                source_identity=source_identity,
+            )
+            config._adaptive_speed_identity = adaptive_identity
+            if automatic_transfer is not None:
+                crosswalk = Path(automatic_transfer["transfer_set"]) / "attribute_transfer_crosswalk.csv"
+            else:
+                # Only use a crosswalk belonging to this scenario and the
+                # prepared links recorded for it, including assignment-only runs.
+                local_root = config.network_path / "NVTA_Attribute_Transfer"
+                active = local_root / "active_transfer.json"
+                previous_path = scenario_output_dir / "RUN_MANIFEST.json"
+                if active.is_file() and previous_path.is_file():
+                    prior = json.loads(previous_path.read_text(encoding="utf-8"))
+                    prior_identity = prior.get("adaptive_speed_profiles", {})
+                    if (
+                        prior.get("status") == "PASS"
+                        and prior_identity.get("network_sha256") == adaptive_identity["network_sha256"]
+                        and prior_identity.get("prepared_network_md5") == adaptive_identity["prepared_network_md5"]
+                    ):
+                        local_set = Path(json.loads(active.read_text(encoding="utf-8"))["transfer_set"]).resolve()
+                        candidate = local_set / "attribute_transfer_crosswalk.csv"
+                        if (
+                            local_set.is_relative_to(local_root.resolve())
+                            and candidate.is_file()
+                            and prior_identity.get("crosswalk") == str(candidate)
+                        ):
+                            crosswalk = candidate
+            if crosswalk is not None:
+                adaptive_identity["crosswalk"] = str(crosswalk.resolve())
+            adaptive_identity["base_speed_lineage"] = "local_crosswalk" if crosswalk is not None else "exact_node_pairs"
+            logger.info(
+                "Adaptive speed profiles: %s (network matches base=%s, demand matches base=%s)",
+                adaptive_identity["enabled"],
+                adaptive_identity["network_matches_base"],
+                adaptive_identity["demand_matches_base"],
+            )
         logger.info(
             "Running QVDF speed smoother before link-performance aggregation: %s",
             scenario_output_dir,
@@ -1267,6 +1329,9 @@ def run_assignment_pipeline(config: AssignmentConfig) -> bool:
                 workers=config.qvdf_smoother_workers,
                 backup=config.qvdf_smoother_backup,
                 report=scenario_output_dir / "qvdf_batch_report.json",
+                adaptive_identity=adaptive_identity,
+                adaptive_crosswalk=crosswalk,
+                adaptive_audit_dir=config.network_path / "NVTA_Adaptive_Speed_Profiles",
             )
         )
         if smoother_report.get("status") != "complete":

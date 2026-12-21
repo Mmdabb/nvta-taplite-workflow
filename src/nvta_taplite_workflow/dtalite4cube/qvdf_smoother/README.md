@@ -43,6 +43,36 @@ assignment/
 
 The actual start and end hours are read from each period's `settings.csv`.
 
+### Adaptation when network or demand changes
+
+The assignment pipeline compares network and per-period demand content with
+the packaged calibrated reference, including the demand actually supplied to
+the kernel. The original profile and write-back behavior is used for matching
+base inputs. An edited base network, overload test or future scenario uses
+the same completed assignment and adapts the reporting profiles in Python.
+
+For inherited speed anchors, the adjustment is the change in assigned speed
+between base and current conditions, multiplied by a weight that reaches one
+at a 20% change in the representative boundary speed. Adjacent periods share
+a boundary calculated using their assigned speeds. Missing anchors use the
+current assigned speeds. Below-cutoff boundaries are allowed because an
+episode may extend across a period boundary.
+
+Inherited T2 values continue to govern existing congestion episodes. A
+previously blank T2 is inferred at the period midpoint when DOC is at least
+1.0, has increased by at least 0.2, and normalized speed is below capacity
+speed and has fallen by at least 0.1. The activation comparison normalizes
+both scenarios by 75% of free-flow speed. Without comparable base data,
+the initial rule requires DOC at least 1.0 and assigned speed below 90%
+of that cutoff. These are planning assumptions, not observed future episodes.
+Centroid connectors and inactive links cannot acquire an inferred T2.
+
+The AM/MD/PM reference speeds are from the bounded-mode-2 base calibration.
+NT uses the archived true-shape baseline assignment with the same base OD
+inputs. The original base and network-transfer dictionaries are read-only.
+Each adaptive run saves effective anchors, timing decisions and input hashes
+under `NVTA_Adaptive_Speed_Profiles` beside the scenario network.
+
 ## Normal production use
 
 ```powershell
@@ -74,8 +104,9 @@ different path is supplied with `--report`.
 
 ## Safety and output behavior
 
-- Only `spd_mph_*` columns are replaced. `speed_mph`, `volume`, and all other
-  logical CSV values are preserved and hashed before installation.
+- Base smoothing replaces only `spd_mph_*` columns. Adaptive smoothing also
+  updates QVDF reporting diagnostics, with assigned `speed_mph`, `volume`,
+  travel time and assignment VHT/PHT preserved and hashed before installation.
 - Output speed values use nine decimal places by default so CSV rounding does
   not defeat the acceleration constraint.
 - The program refuses write-back if any link fails or either the computed or
