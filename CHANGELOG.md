@@ -9,6 +9,8 @@
   and infer congestion timing when the relative activation criteria are met.
 - Save scenario-local anchor and timing audits, update adaptive QVDF reporting
   diagnostics, and retain assigned volumes, speeds and travel-time totals.
+- Export single-scenario speed-class statistics for both NVTA and regional
+  scopes, with all modeled periods and the standard summary measures.
 
 ## 0.1.0rc11 - 2026-12-10
 

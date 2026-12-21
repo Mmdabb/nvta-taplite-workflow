@@ -210,7 +210,15 @@ fallbacks, HOV scope, and regression evidence.
 Statistics CSVs display two decimal places. Totals and ratios use full
 precision before export, so sums of displayed values can differ slightly.
 
-Both statistics files also include `severe_multilane_hours_XXpct` and
+Normal postprocessing also writes `spd_class_statistics.csv` for the NVTA
+jurisdiction scope and `spd_class_statistics_regional.csv` for the region.
+Each file contains all selected assignment periods, with `speed_class` and
+`time_period` as its first two columns. Links are grouped by assigned
+period-average speed in 5 mph bands (for example, `30_35` means 30 mph
+to below 35 mph). Missing or invalid assigned speeds use the `unknown`
+class. The measures and rounding use the standard summary calculation.
+
+All four statistics files also include `severe_multilane_hours_XXpct` and
 `severe_multilane_lane_miles_XXpct` for speed reductions from 0% to 70% in
 5-point steps. A five-minute speed strictly below free-flow speed times
 `(1 - XX/100)` counts toward severe hours. Only available in-period samples

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from nvta_taplite_workflow.path_resolution import resolve_dtalite_workdir
-from .linkperformance_fieldconfig import district_id_name_mapping
+from .linkperformance_fieldconfig import SPEED_FIELD, district_id_name_mapping
 from .severe_congestion import SUMMARY_COLUMNS, five_minute_severe_hours, weighted_severe_congestion
 
 logger = logging.getLogger(__name__)
@@ -65,11 +65,34 @@ def _row(frame, *, time_period, jur_name, duration, severe_hours):
     return row
 
 
-def performance_summary(link_performance_combined, network_dir, time_duration_dict, length_unit="mile", speed_unit="mph", developer_mode=0, output_filename="statistics_data.csv", *, period_ranges=None):
+def _speed_class_rows(frame, time_duration_dict, severe_hours):
+    """Summarize each period's link rows by their assigned speed in 5 mph bands."""
+    speed = pd.to_numeric(frame[SPEED_FIELD], errors="coerce")
+    speed = speed.where(np.isfinite(speed) & speed.ge(0))
+    lower_bounds = np.floor(speed / 5) * 5
+    # Five-minute severe hours are already calculated. Group just the scalar
+    # measures to avoid copying the wide speed-profile and geometry columns.
+    measure_columns = ["time_period", "Severe_Congestion_P", "length", "lanes", *ADDITIVE]
+    measures = frame[[column for column in measure_columns if column in frame]]
+    rows = []
+    for period, period_frame in measures.groupby("time_period", sort=False):
+        for lower, group in period_frame.groupby(lower_bounds.loc[period_frame.index], sort=True, dropna=False):
+            speed_class = f"{int(lower)}_{int(lower) + 5}" if pd.notna(lower) else "unknown"
+            row = _row(
+                group, time_period=period, jur_name="overall",
+                duration=time_duration_dict[period], severe_hours=severe_hours,
+            )
+            row["speed_class"] = speed_class
+            rows.append(row)
+    return rows
+
+
+def performance_summary(link_performance_combined, network_dir, time_duration_dict, length_unit="mile", speed_unit="mph", developer_mode=0, output_filename="statistics_data.csv", *, period_ranges=None, speed_class_output_filename=None):
     """Write totals in miles/hours, including person-hours of delay.
 
     ``delay`` remains unweighted hours/link summed over links for compatibility;
     ``vehicle_delay`` and ``person_delay`` are demand-weighted hours.
+    When requested, write the same measures grouped by assigned speed per period.
     """
     if length_unit != "mile" or speed_unit != "mph":
         raise ValueError("Summary fields use canonical miles and hours; normalize inputs before summarizing.")
@@ -102,4 +125,11 @@ def performance_summary(link_performance_combined, network_dir, time_duration_di
     output = Path(resolve_dtalite_workdir(network_dir)) / output_filename
     result.to_csv(output, index=False, float_format="%.2f")
     logger.info("Performance statistics saved to %s (miles, hours; person_delay is person-hours).", output)
+    if speed_class_output_filename is not None:
+        class_columns = ["speed_class", "time_period", *columns[2:], *SUMMARY_COLUMNS]
+        class_rows = _speed_class_rows(frame, time_duration_dict, severe_hours)
+        class_result = pd.DataFrame(class_rows).reindex(columns=class_columns)
+        class_output = output.parent / speed_class_output_filename
+        class_result.to_csv(class_output, index=False, float_format="%.2f")
+        logger.info("Speed-class statistics saved to %s.", class_output)
     return result

@@ -19,8 +19,10 @@ from .pipeline import (
 from .pipeline.linkperformance_fieldconfig import LINK_FILENAME, LINK_PERFORMANCE_FILENAME
 from .pipeline.linkperformance_fieldconfig import (
     JURISDICTION_LINK_PERFORMANCE_FILENAME,
+    JURISDICTION_SPEED_CLASS_STATISTICS_FILENAME,
     JURISDICTION_STATISTICS_FILENAME,
     REGIONAL_LINK_PERFORMANCE_FILENAME,
+    REGIONAL_SPEED_CLASS_STATISTICS_FILENAME,
     REGIONAL_STATISTICS_FILENAME,
 )
 from .pipeline.speed_volume import resolve_export_period_ranges, write_speed_volume
@@ -168,6 +170,7 @@ def preprocess_and_summarize_scenario(
         time_duration_dict,
         output_filename=JURISDICTION_STATISTICS_FILENAME,
         period_ranges=resolved_ranges,
+        speed_class_output_filename=JURISDICTION_SPEED_CLASS_STATISTICS_FILENAME,
     )
 
     regional_link_performance = link_performance_preprocess(
@@ -184,6 +187,7 @@ def preprocess_and_summarize_scenario(
         time_duration_dict,
         output_filename=REGIONAL_STATISTICS_FILENAME,
         period_ranges=resolved_ranges,
+        speed_class_output_filename=REGIONAL_SPEED_CLASS_STATISTICS_FILENAME,
     )
 
     for combined, filename in [
