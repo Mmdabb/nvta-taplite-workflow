@@ -191,7 +191,7 @@ def _qvdf_is_generated(inputs: QvdfInputs) -> bool:
     return inputs.vdf_type == 2 or inputs.observed_t2 is not None
 
 
-def build_raw_qvdf(inputs: QvdfInputs) -> tuple[list[int], list[float], QvdfScalars]:
+def qvdf_scalars(inputs: QvdfInputs) -> QvdfScalars:
     period_hours = max(inputs.period_end - inputs.period_start, 0.001)
     lane_hourly_volume = inputs.volume / max(0.01, inputs.lanes) / period_hours
     incoming_demand = lane_hourly_volume / max(0.0001, inputs.vdf_plf)
@@ -226,8 +226,19 @@ def build_raw_qvdf(inputs: QvdfInputs) -> tuple[list[int], list[float], QvdfScal
 
     t0 = max(inputs.period_start, t2 - observed_left_fraction * p)
     t3 = min(inputs.period_end, t2 + (1.0 - observed_left_fraction) * p)
-    rtt = inputs.length_miles / max(0.01, congestion_ref_speed)
-    wt2 = inputs.length_miles / max(0.001, vt2) - rtt
+    return QvdfScalars(
+        incoming_demand=incoming_demand, doc=doc, p=p, t0=t0, t2=t2, t3=t3,
+        vt2=vt2, boundary_speed=boundary_speed,
+        congestion_ref_speed=congestion_ref_speed, avg_queue_speed=avg_queue_speed,
+    )
+
+
+def build_raw_qvdf(inputs: QvdfInputs) -> tuple[list[int], list[float], QvdfScalars]:
+    scalars = qvdf_scalars(inputs)
+    t0, t2, t3 = scalars.t0, scalars.t2, scalars.t3
+    boundary_speed = scalars.boundary_speed
+    rtt = inputs.length_miles / max(0.01, scalars.congestion_ref_speed)
+    wt2 = inputs.length_miles / max(0.001, scalars.vt2) - rtt
 
     minutes = _profile_minutes(inputs)
     speeds: list[float] = []
@@ -264,18 +275,6 @@ def build_raw_qvdf(inputs: QvdfInputs) -> tuple[list[int], list[float], QvdfScal
             speed = (1.0 - smooth) * boundary_speed + smooth * inputs.free_speed
         speeds.append(speed)
 
-    scalars = QvdfScalars(
-        incoming_demand=incoming_demand,
-        doc=doc,
-        p=p,
-        t0=t0,
-        t2=t2,
-        t3=t3,
-        vt2=vt2,
-        boundary_speed=boundary_speed,
-        congestion_ref_speed=congestion_ref_speed,
-        avg_queue_speed=avg_queue_speed,
-    )
     return minutes, speeds, scalars
 
 

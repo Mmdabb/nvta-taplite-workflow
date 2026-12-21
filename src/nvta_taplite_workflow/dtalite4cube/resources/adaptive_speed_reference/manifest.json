@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "network_sha256": {
+    ".shp": "607fb2b34b8d4ec368106e90b13b5084af06a84dc671744483246014419388cb",
+    ".shx": "ea2ec2222033818583274f601dab9d3f5567bfd29efb5cc57b69fe68292ce4f3",
+    ".dbf": "a52d466dd9b58f26479da2d4b299a04b22663a29b48d5bc6f4a852bd39b243ba",
+    ".prj": "e5c5ba8761a4ba3b3a9da8d5afe50d8c2a3975be22cc557f2d038bb7cb972e2c"
+  },
+  "demand_sha256": {
+    "am": "e9a848d61628cc3f74dcf2221a871c04f5c638e097c0ac709e1b0f6ab04d431d",
+    "md": "674b9af8e8deb9e746e7a6a788130ef73786ed6671bbaee5dc8d94b9a6a1711e",
+    "pm": "a096bf7117e5299728f70ccbf506f785b39c846ca6c7cb4e639208d0f894e6e8",
+    "nt": "0213323a7c4f8016dc2965b925859b72d21cbcecc753539eec30f61d6036abde"
+  },
+  "prepared_network_md5": {
+    "am": {
+      "link.csv": "94062ee17d7c7640e6ea911ce27ba4c5",
+      "node.csv": "981b9d585d0a88b72a33fc60e94b4649"
+    },
+    "md": {
+      "link.csv": "0c9094da9f0b4526d97b2640ea31733d",
+      "node.csv": "981b9d585d0a88b72a33fc60e94b4649"
+    },
+    "pm": {
+      "link.csv": "61cd970884c794c91400b0e08eab9400",
+      "node.csv": "981b9d585d0a88b72a33fc60e94b4649"
+    },
+    "nt": {
+      "link.csv": "7c319a74b12b694600588722a1b10acb",
+      "node.csv": "c0f204237ac2561a6913c2b30f0a3ddf"
+    }
+  },
+  "prepared_demand_md5": {
+    "am": {
+      "sov_am.csv": "2ab92b5b320adb5122351c3f8b9fda43",
+      "sov_am.bin": "a4c824d7b725ff214f82ab4167544685",
+      "hov2_am.csv": "6521f00d142453e16ef57203844733be",
+      "hov2_am.bin": "06299e03eaee263793b9ed846de0e90c",
+      "hov3_am.csv": "bccec4de8eb166d260cb92869bea879e",
+      "hov3_am.bin": "1162c053931a90165d03de2f9f0a9f88",
+      "com_am.csv": "c64752fe1492a1ad38f13fae0badac13",
+      "com_am.bin": "4a827dde0d271afd0ed9f0874b0b6b58",
+      "trk_am.csv": "fac9a774aa7d0338244e4f1b56971faa",
+      "trk_am.bin": "110922cc846ee8c4c7ea44ed9b294fd1",
+      "apv_am.csv": "867581f3d4695cf2fced9968493deca0",
+      "apv_am.bin": "8fde470f1de5f7cff52a5b91b5d2cd3d"
+    },
+    "md": {
+      "sov_md.csv": "6066d0c67782509c43aaac58800ddd30",
+      "sov_md.bin": "8edf1467d948608e4267b49d3c10bc88",
+      "hov2_md.csv": "9433de28ce0311379763c2bc2e6ffdce",
+      "hov2_md.bin": "bcc5588da82083e07262dba490c1a7ea",
+      "hov3_md.csv": "a725924601f6a55f27e0e5c2fb285499",
+      "hov3_md.bin": "88162f06b5358d4c9947c6da379b248d",
+      "com_md.csv": "fab2ccd80ae7af9cba84233e08e5407f",
+      "com_md.bin": "a94183ed2993d4d372c20a762b148e81",
+      "trk_md.csv": "d35789a883895af28fd996c4040db3a8",
+      "trk_md.bin": "45e62d3a8ed6cc49ce1c4db65aa1deec",
+      "apv_md.csv": "f058b812270ab4b476e81f3606a99135",
+      "apv_md.bin": "ada494baed2e4bcb8d9bac0f06f146f2"
+    },
+    "pm": {
+      "sov_pm.csv": "2e5a921eee7ccfc4d5bf1b5acab12e0c",
+      "sov_pm.bin": "d6335b5cbe8f085036614513b2fe851d",
+      "hov2_pm.csv": "bf79057972308ceb06077c5068e3350e",
+      "hov2_pm.bin": "b93a57a7f6d42a1630c58307a58e0143",
+      "hov3_pm.csv": "51b7427b315819350b9ab00da649c35e",
+      "hov3_pm.bin": "4bbf2c0adcbeee95964eb924b2348c4f",
+      "com_pm.csv": "a4ab69c104392154131a83ac41930ae4",
+      "com_pm.bin": "4b72c279669804c3a61bb303e5cf3d3f",
+      "trk_pm.csv": "93c74fc4e5c998fdf21e9881f54850c6",
+      "trk_pm.bin": "983af0e06249224c9dde05bdfe8ee286",
+      "apv_pm.csv": "bd1f2d3c6378529329d9e2d24be0477f",
+      "apv_pm.bin": "6af96121ad3083a1dbf2636b5a8b9e0f"
+    },
+    "nt": {
+      "sov_nt.csv": "0fdd5bfcdd34947de16539de6260a95d",
+      "sov_nt.bin": "d1782312a58f6cf23b1e1c26e353693b",
+      "hov2_nt.csv": "7a02220f7f4786aa3ed4a080e8dffb57",
+      "hov2_nt.bin": "579c203d005e15d4e3d24e02f90ec698",
+      "hov3_nt.csv": "56a98839714198a61b8e66114698ab08",
+      "hov3_nt.bin": "fa7ddb72e599da838581caac74b20fd3",
+      "com_nt.csv": "86e644406cb1d50668e3905ada12df7c",
+      "com_nt.bin": "f63f32d147d3414d9be61d87992a5ef4",
+      "trk_nt.csv": "f1690e5bbfd5cfdd381b74ed4abc8333",
+      "trk_nt.bin": "6ebb29e17fb4e19b2d29df35e15c9519",
+      "apv_nt.csv": "1a5f6e18fd8ae2323240f7a948020678",
+      "apv_nt.bin": "c18a33ec871e8935ff47e65d9d136a45"
+    }
+  },
+  "period_bounds": {
+    "am": [
+      6.0,
+      9.0
+    ],
+    "md": [
+      9.0,
+      15.0
+    ],
+    "pm": [
+      15.0,
+      19.0
+    ],
+    "nt": [
+      19.0,
+      24.0
+    ]
+  },
+  "assignment_reference": {
+    "am": {
+      "link_performance_sha256": "6ff06341904c01dca2d6f05508ff1a84ff2b2f019ebe94fe4d02d038a41fea62",
+      "archive": "NVTA-Phase-1-Boundary-Revised/02_Assignment/bounded-mode-2",
+      "positive_volume_links": 46649,
+      "iterations": 15
+    },
+    "md": {
+      "link_performance_sha256": "8380b9dc6a1f96d6317ee913592a06ddf6250fcc927860f1b2472093a017bad1",
+      "archive": "NVTA-Phase-1-Boundary-Revised/02_Assignment/bounded-mode-2",
+      "positive_volume_links": 46711,
+      "iterations": 15
+    },
+    "pm": {
+      "link_performance_sha256": "42034dd585e469a6a572aec71731b741e2a9f0ed7bb5fbe9fbc3c7b6bc0e76fc",
+      "archive": "NVTA-Phase-1-Boundary-Revised/02_Assignment/bounded-mode-2",
+      "positive_volume_links": 46820,
+      "iterations": 15
+    },
+    "nt": {
+      "link_performance_sha256": "e047c36ae38d79b4ab1fbf6bdf7bd43e166b524de80eddc455f91e65c49759e4",
+      "archive": "DTALiteNetworkInput_TRUESHP_run",
+      "positive_volume_links": 45853,
+      "iterations": 10
+    }
+  },
+  "notes": "AM/MD/PM: archived November 13 bounded-mode-2 calibration. NT: September 3 true-shape base run, identical base OD inputs and directed node pairs; no observed NT timing or anchors. Network identity is the archived calibrated base shapefile, independent of its filename.",
+  "table_sha256": "6f9e321ac388ef3ce607fa07009270cb2d89985509e1f751f538c775a83c323c",
+  "node_pairs": 49336
+}

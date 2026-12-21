@@ -199,6 +199,12 @@ def preflight(src: Path) -> dict[str, Any]:
         "mode_type_rows": info["files"]["mode_type.csv"]["rows"],
         "demand_files": len(demand_files),
     }
+    with (src / "settings.csv").open(newline="", encoding="utf-8-sig") as stream:
+        settings = next(csv.DictReader(stream))
+        info["period_bounds"] = [
+            float(settings["demand_period_starting_hours"]),
+            float(settings["demand_period_ending_hours"]),
+        ]
     logger.info(
         "DTALite preflight OK for %s: nodes=%s links=%s demand_files=%s",
         src,

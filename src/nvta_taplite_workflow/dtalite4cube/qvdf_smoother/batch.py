@@ -32,12 +32,19 @@ from .profile import (
     QvdfInputs,
     _constraint_metrics,
     build_enforced_period_profiles,
+    qvdf_scalars,
+    _qvdf_is_generated,
     inputs_from_rows,
 )
+from .adaptive import AdaptivePeriod, BaseAssignment, adapt_periods, profile_diagnostics
 
 
 LINK_INPUT_COLUMNS = {
     "link_id",
+    "from_node_id",
+    "to_node_id",
+    "allowed_use",
+    "FTYPE",
     "lanes",
     "capacity",
     "vdf_plf",
@@ -222,6 +229,12 @@ def _create_stage_schema(connection: sqlite3.Connection) -> None:
             speeds BLOB NOT NULL,
             PRIMARY KEY (period, link_id)
         ) WITHOUT ROWID;
+        CREATE TABLE adaptive_results (
+            period TEXT NOT NULL,
+            link_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            PRIMARY KEY (period, link_id)
+        ) WITHOUT ROWID;
         CREATE TABLE errors (
             link_id TEXT PRIMARY KEY,
             message TEXT NOT NULL
@@ -230,14 +243,17 @@ def _create_stage_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-def _compact_link_rows(path: Path) -> dict[str, dict[str, str]]:
+def _compact_link_rows(path: Path, *, directed_pairs: bool = False) -> dict[str, dict[str, str]]:
     result: dict[str, dict[str, str]] = {}
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         if "link_id" not in (reader.fieldnames or []):
             raise BatchError(f"link_id is missing from {path}")
         for row in reader:
-            link_id = row.get("link_id", "")
+            link_id = (
+                f"{int(row['from_node_id'])}:{int(row['to_node_id'])}"
+                if directed_pairs else row.get("link_id", "")
+            )
             if not link_id:
                 raise BatchError(f"blank link_id in {path}")
             if link_id in result:
@@ -249,7 +265,8 @@ def _compact_link_rows(path: Path) -> dict[str, dict[str, str]]:
 
 
 def stage_inputs(
-    connection: sqlite3.Connection, specs: list[PeriodSpec]
+    connection: sqlite3.Connection, specs: list[PeriodSpec],
+    base_assignment: BaseAssignment | None = None,
 ) -> dict[str, object]:
     started = time.perf_counter()
     periods: dict[str, object] = {}
@@ -259,18 +276,23 @@ def stage_inputs(
         link_path = spec.directory / "link.csv"
         performance_path = spec.directory / "link_performance.csv"
         settings = _read_first_csv_row(spec.directory / "settings.csv")
-        links = _compact_link_rows(link_path)
+        links = _compact_link_rows(link_path, directed_pairs=base_assignment is not None)
         rows = 0
         inserts: list[tuple[str, str, str]] = []
         with performance_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             required = {"link_id", "volume", "speed_mph"}
+            if base_assignment is not None:
+                required.update({"from_node_id", "to_node_id", "doc"})
             missing = sorted(required - set(reader.fieldnames or []))
             if missing:
                 raise BatchError(f"{performance_path} is missing {missing}")
             for performance in reader:
                 link_id = performance.get("link_id", "")
-                link = links.get(link_id)
+                lookup_id = link_id
+                if base_assignment is not None:
+                    lookup_id = f"{int(performance['from_node_id'])}:{int(performance['to_node_id'])}"
+                link = links.get(lookup_id)
                 if link is None:
                     raise BatchError(
                         f"{spec.name} link_performance link_id={link_id} "
@@ -284,11 +306,34 @@ def stage_inputs(
                 inputs = inputs_from_rows(
                     spec.name, link, compact_performance, settings
                 )
+                payload = asdict(inputs)
+                if base_assignment is not None:
+                    pair = (int(link["from_node_id"]), int(link["to_node_id"]))
+                    base = base_assignment.lookup(pair, spec.name)
+                    physical = float(link["FTYPE"] or 1) != 0
+                    usable = (
+                        link["allowed_use"].casefold() != "closed"
+                        and inputs.free_speed > 0 and inputs.assigned_speed > 0
+                        and math.isfinite(inputs.assigned_speed)
+                        and inputs.volume > 0
+                    )
+                    doc = float(performance.get("doc") or 0.0)
+                    payload["_adaptive"] = {
+                        "base": asdict(base) if base is not None else None,
+                        "doc": doc,
+                        "usable": usable,
+                        "physical": physical,
+                        "pair": pair,
+                        "output_link_id": link_id,
+                    }
+                    # Use the directed pair across periods. Internal identifiers
+                    # are allowed to change between time periods.
+                    link_id = f"{pair[0]}:{pair[1]}"
                 inserts.append(
                     (
                         spec.name,
                         link_id,
-                        json.dumps(asdict(inputs), separators=(",", ":")),
+                        json.dumps(payload, separators=(",", ":")),
                     )
                 )
                 rows += 1
@@ -366,9 +411,16 @@ def _process_chunk(task: dict[str, object]) -> dict[str, object]:
     ).fetchall()
     connection.close()
 
+    from .adaptive import BasePeriod
+
     grouped: dict[str, dict[str, QvdfInputs]] = {link_id: {} for link_id in link_ids}
+    adaptive_metadata = {}
     for link_id, period, payload in rows:
-        grouped[link_id][period] = QvdfInputs(**json.loads(payload))
+        data = json.loads(payload)
+        metadata = data.pop("_adaptive", None)
+        grouped[link_id][period] = QvdfInputs(**data)
+        if metadata is not None:
+            adaptive_metadata[link_id, period] = metadata
 
     results: list[dict[str, object]] = []
     errors: list[tuple[str, str]] = []
@@ -384,6 +436,7 @@ def _process_chunk(task: dict[str, object]) -> dict[str, object]:
                 raise BatchError("no staged period input")
 
             all_profiles: dict[str, list[float]] = {}
+            adaptive_results = {}
             adjusted_samples = 0
             smoothed_boundaries = 0
             metrics = {
@@ -397,6 +450,14 @@ def _process_chunk(task: dict[str, object]) -> dict[str, object]:
                 "max_acceleration_mph_per_hour2": 0.0,
             }
             for run in _contiguous_runs(ordered):
+                originals = run
+                if adaptive_metadata:
+                    adaptive_periods = []
+                    for inputs in run:
+                        meta = adaptive_metadata[link_id, inputs.period]
+                        base = BasePeriod(**meta["base"]) if meta["base"] else None
+                        adaptive_periods.append(AdaptivePeriod(inputs, base, meta["doc"], meta["usable"], meta["physical"]))
+                    run, decisions = adapt_periods(adaptive_periods)
                 profiles, diagnostics = build_enforced_period_profiles(run, limits)
                 serialized_run: list[float] = []
                 for period, profile in profiles.items():
@@ -410,6 +471,33 @@ def _process_chunk(task: dict[str, object]) -> dict[str, object]:
                     serialized_run.extend(
                         float(f"{speed:.{speed_decimals}f}") for _, speed in profile
                     )
+                if adaptive_metadata:
+                    for original, effective, decision, item in zip(originals, run, decisions, adaptive_periods):
+                        meta = adaptive_metadata[link_id, effective.period]
+                        speeds = all_profiles[effective.period]
+                        audit = {
+                            "from_node_id": meta["pair"][0],
+                            "to_node_id": meta["pair"][1],
+                            "decision": decision,
+                            "base_speed_mph": item.base.speed if item.base else None,
+                            "base_doc": item.base.doc if item.base else None,
+                            "speed_mph": effective.assigned_speed,
+                            "doc": item.doc,
+                            "original_start": original.start_anchor,
+                            "original_end": original.end_anchor,
+                            "effective_start": effective.start_anchor,
+                            "effective_end": effective.end_anchor,
+                            "original_t2": original.observed_t2,
+                            "effective_t2": effective.observed_t2,
+                            "final_start": speeds[0],
+                            "final_end": speeds[-1],
+                        }
+                        if decision not in {"inactive", "disabled"} and all(math.isfinite(v) and v > 0 for v in speeds):
+                            scalars = qvdf_scalars(effective) if _qvdf_is_generated(effective) else None
+                            audit["diagnostics"] = profile_diagnostics(effective, scalars, speeds)
+                            if decision == "inferred_t2":
+                                audit["diagnostics"]["qvdf_profile_status"] = "generated_inferred"
+                        adaptive_results[effective.period] = {"output_link_id": meta["output_link_id"], **audit}
                 adjusted_samples += sum(
                     int(summary["adjusted_samples"])
                     for summary in diagnostics["rate_limiter"].values()
@@ -444,6 +532,7 @@ def _process_chunk(task: dict[str, object]) -> dict[str, object]:
                 {
                     "link_id": link_id,
                     "profiles": all_profiles,
+                    "adaptive": adaptive_results,
                     "adjusted_samples": adjusted_samples,
                     "smoothed_boundaries": smoothed_boundaries,
                     "metrics": metrics,
@@ -482,17 +571,22 @@ def _store_chunk(
     aggregate: dict[str, object],
 ) -> None:
     inserts: list[tuple[str, str, bytes]] = []
+    adaptive_inserts = []
     for result in outcome["results"]:
         link_id = str(result["link_id"])
         for period, speeds in result["profiles"].items():
+            adaptive = result["adaptive"].get(period)
+            output_id = adaptive["output_link_id"] if adaptive else link_id
             values = [float(value) for value in speeds]
             inserts.append(
                 (
                     str(period),
-                    link_id,
+                    output_id,
                     struct.pack(f"<{len(values)}d", *values),
                 )
             )
+            if adaptive:
+                adaptive_inserts.append((str(period), output_id, json.dumps(adaptive, separators=(",", ":"))))
         aggregate["processed_links"] += 1
         aggregate["period_profiles"] += len(result["profiles"])
         aggregate["rate_limiter_adjusted_samples"] += int(
@@ -515,6 +609,11 @@ def _store_chunk(
         connection.executemany(
             "INSERT INTO results(period, link_id, speeds) VALUES (?, ?, ?)",
             inserts,
+        )
+    if adaptive_inserts:
+        connection.executemany(
+            "INSERT INTO adaptive_results(period, link_id, payload) VALUES (?, ?, ?)",
+            adaptive_inserts,
         )
     if outcome["errors"]:
         connection.executemany(
@@ -587,6 +686,7 @@ def compute_profiles(
 
     def reset_output() -> None:
         connection.execute("DELETE FROM results")
+        connection.execute("DELETE FROM adaptive_results")
         connection.execute("DELETE FROM errors")
         connection.commit()
 
@@ -675,6 +775,7 @@ def _write_period_temp(
     spec: PeriodSpec,
     run_id: str,
     speed_decimals: int,
+    adaptive: bool = False,
 ) -> dict[str, object]:
     source = spec.directory / "link_performance.csv"
     destination = spec.directory / f".link_performance.{run_id}.tmp.csv"
@@ -685,6 +786,18 @@ def _write_period_temp(
         )
     }
     before_hash = hashlib.sha256()
+    diagnostic_fields = set()
+    adaptive_cursor = None
+    if adaptive:
+        adaptive_cursor = connection.cursor()
+        diagnostic_fields = {
+            "P", "t0", "t2", "t3", "vt2_mph", "vt2_kmph", "mu", "Q_gamma",
+            "congestion_ref_speed_mph", "avg_queue_speed_mph",
+            "congestion_ref_speed_kmph", "avg_queue_speed_kmph",
+            "avg_QVDF_period_speed_mph", "avg_QVDF_period_speed_kmph",
+            "avg_QVDF_period_travel_time", "Severe_Congestion_P", "VHT_QVDF",
+            "PHT_QVDF", "qvdf_profile_status",
+        }
     rows = 0
     used_profiles: set[str] = set()
     with source.open("r", encoding="utf-8-sig", newline="") as input_handle:
@@ -695,7 +808,8 @@ def _write_period_temp(
         ) != spec.speed_columns:
             raise BatchError(f"speed columns changed before write: {source}")
         non_speed_fields = [
-            name for name in fieldnames if not (name and name.startswith("spd_mph_"))
+            name for name in fieldnames
+            if not (name and name.startswith("spd_mph_")) and name not in diagnostic_fields
         ]
         with destination.open(
             "w", encoding="utf-8-sig", newline=""
@@ -718,11 +832,34 @@ def _write_period_temp(
                 _logical_row_hash_update(before_hash, row, non_speed_fields)
                 for column, value in zip(spec.speed_columns, speeds):
                     row[column] = f"{value:.{speed_decimals}f}"
+                if adaptive:
+                    stored = adaptive_cursor.execute(
+                        "SELECT payload FROM adaptive_results WHERE period = ? AND link_id = ?",
+                        (spec.name, link_id),
+                    ).fetchone()
+                    if stored is None:
+                        raise BatchError(f"Missing adaptive diagnostics for {spec.name}/{link_id}")
+                    result = json.loads(stored[0])
+                    diagnostics = result.get("diagnostics")
+                    if diagnostics:
+                        # Apply the same native occupancy-weighted volume by
+                        # scaling its original QVDF person-hours by travel time.
+                        prior_time = float(row.get("avg_QVDF_period_travel_time") or 0)
+                        if "PHT_QVDF" in row and prior_time > 0:
+                            diagnostics["PHT_QVDF"] = (
+                                float(row["PHT_QVDF"] or 0)
+                                * diagnostics["avg_QVDF_period_travel_time"] / prior_time
+                            )
+                        for column, value in diagnostics.items():
+                            if column in row:
+                                row[column] = f"{value:.{speed_decimals}f}" if isinstance(value, (float, int)) else value
                 writer.writerow(row)
                 used_profiles.add(link_id)
                 rows += 1
             output_handle.flush()
             os.fsync(output_handle.fileno())
+    if adaptive_cursor is not None:
+        adaptive_cursor.close()
 
     if len(used_profiles) != len(profiles):
         raise BatchError(
@@ -754,6 +891,7 @@ def _write_period_temp(
         "speed_columns": len(spec.speed_columns),
         "speed_decimals": speed_decimals,
         "non_speed_logical_sha256": before_hash.hexdigest(),
+        **({"updated_profile_diagnostics": sorted(diagnostic_fields)} if adaptive else {}),
         "output_bytes": destination.stat().st_size,
     }
 
@@ -862,6 +1000,42 @@ def _write_report(path: Path, report: dict[str, object]) -> None:
     os.replace(temporary, path)
 
 
+def _write_adaptive_audit(
+    connection: sqlite3.Connection,
+    specs: list[PeriodSpec],
+    root: Path,
+    identity: dict,
+    run_id: str,
+) -> dict:
+    # The inputs are immutable and keyed by content. Save each completed
+    # calculation separately so a repeated or edited run has its own audit.
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
+    folder = root / key / run_id
+    folder.mkdir(parents=True, exist_ok=False)
+    fields = [
+        "from_node_id", "to_node_id", "decision", "base_speed_mph", "base_doc",
+        "speed_mph", "doc", "original_start", "original_end",
+        "effective_start", "effective_end", "original_t2", "effective_t2",
+        "final_start", "final_end",
+    ]
+    counts = {}
+    for spec in specs:
+        counts[spec.name] = {}
+        with (folder / f"{spec.name}_speed_anchors.csv").open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            for (payload,) in connection.execute(
+                "SELECT payload FROM adaptive_results WHERE period = ? ORDER BY link_id",
+                (spec.name,),
+            ):
+                row = json.loads(payload)
+                writer.writerow(row)
+                decision = row["decision"]
+                counts[spec.name][decision] = counts[spec.name].get(decision, 0) + 1
+    _write_report(folder / "manifest.json", {**identity, "decisions": counts})
+    return {"audit_directory": str(folder), "decisions": counts}
+
+
 def _is_unc_path(path: Path) -> bool:
     normalized = str(path).replace("/", "\\")
     return normalized.startswith("\\\\")
@@ -896,7 +1070,10 @@ def run_batch(args: argparse.Namespace) -> dict[str, object]:
     if not 3 <= speed_decimals <= 15:
         raise BatchError("--speed-decimals must be between 3 and 15")
     workers, worker_details = choose_worker_count(str(args.workers))
-    run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+    identity = getattr(args, "adaptive_identity", None)
+    adaptive = bool(identity and identity.get("enabled"))
+    run_format = "%Y%m%d-%H%M%S-%f" if adaptive else "%Y%m%d-%H%M%S"
+    run_id = datetime.now().strftime(run_format)
     report_path = (
         args.report.resolve()
         if args.report is not None
@@ -935,7 +1112,11 @@ def run_batch(args: argparse.Namespace) -> dict[str, object]:
         },
     }
     try:
-        report["staging"] = stage_inputs(connection, specs)
+        if identity is not None:
+            report["adaptive_speed_profiles"] = identity
+        base_assignment = BaseAssignment(getattr(args, "adaptive_crosswalk", None)) if adaptive else None
+        report["staging"] = stage_inputs(connection, specs, base_assignment)
+        del base_assignment
         report["compute"] = compute_profiles(
             connection,
             db_path,
@@ -975,7 +1156,7 @@ def run_batch(args: argparse.Namespace) -> dict[str, object]:
         if args.write_back:
             for spec in specs:
                 result = _write_period_temp(
-                    connection, spec, run_id, speed_decimals
+                    connection, spec, run_id, speed_decimals, adaptive
                 )
                 write_results.append(result)
                 print(
@@ -983,6 +1164,11 @@ def run_batch(args: argparse.Namespace) -> dict[str, object]:
                     f"profiles={result['profiles_written']}",
                     flush=True,
                 )
+            if adaptive:
+                audit_root = getattr(args, "adaptive_audit_dir", None) or scenario_dir / "NVTA_Adaptive_Speed_Profiles"
+                report["adaptive_speed_profiles"] = {
+                    **identity, **_write_adaptive_audit(connection, specs, Path(audit_root), identity, run_id)
+                }
             backups = _atomic_install(
                 write_results, stage_dir, run_id, bool(args.backup)
             )
@@ -1001,6 +1187,11 @@ def run_batch(args: argparse.Namespace) -> dict[str, object]:
                 "periods": [],
                 "backups": [],
                 "installed": False,
+            }
+        if adaptive and not args.write_back:
+            audit_root = getattr(args, "adaptive_audit_dir", None) or scenario_dir / "NVTA_Adaptive_Speed_Profiles"
+            report["adaptive_speed_profiles"] = {
+                **identity, **_write_adaptive_audit(connection, specs, Path(audit_root), identity, run_id)
             }
 
         report["total_wall_seconds"] = time.perf_counter() - total_started

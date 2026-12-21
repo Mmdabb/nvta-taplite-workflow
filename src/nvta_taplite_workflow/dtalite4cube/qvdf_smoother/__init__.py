@@ -30,6 +30,9 @@ class SmootherConfig:
     rolling_window_intervals: int = 3
     max_rolling_average_change: float = 4.0
     max_acceleration: float = 576.0
+    adaptive_identity: dict | None = None
+    adaptive_crosswalk: Path | None = None
+    adaptive_audit_dir: Path | None = None
 
 
 def smooth_scenario(config: SmootherConfig) -> dict[str, object]:
@@ -50,6 +53,9 @@ def smooth_scenario(config: SmootherConfig) -> dict[str, object]:
         max_rolling_average_change=float(config.max_rolling_average_change),
         max_acceleration=float(config.max_acceleration),
         speed_decimals=int(config.speed_decimals),
+        adaptive_identity=config.adaptive_identity,
+        adaptive_crosswalk=config.adaptive_crosswalk,
+        adaptive_audit_dir=config.adaptive_audit_dir,
     )
     return run_batch(args)
 
